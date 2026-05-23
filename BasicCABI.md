@@ -21,7 +21,7 @@ features such as threads and/or multi-value.
 
 **Scalar Types**
 
-The ABI for the currently-specifed version of WebAssembly (also known as "wasm32") uses an "ILP32" data model, 
+The ABI for the currently-specifed version of WebAssembly (also known as "wasm32") uses an "ILP32" data model,
 where `int`, `long`, and pointer types are 32 bits. It is expected that the proposed extension to allow memories
 larger than 4GB ("wasm64") will use an "LP64" data model, where `int` is 32 bits while `pointer` and `long` are
 64 bits.
@@ -51,7 +51,7 @@ General type | C Type | `sizeof` | Alignment (bytes) | Wasm Value Type
  Floating point | `double` | 8 | 8 | f64
  Floating point | `long double` | 16 | 16 | (none)
  Floating point | `long double` (Emscripten) | 16 | 8 | (none)
- 
+
  * `long double` values correspond to 128-bit IEEE-754 quad-precision binary128 values.
  Operations on these values are currently implemented as calls to
  compiler-rt library functions.
@@ -140,31 +140,31 @@ to understand them.
 
 ## Locals and the stack frame
 WebAssembly does not have registers in the style of hardware architectures. Instead it has an
-unlimited number of function arguments and local variables, which have wasm value types. These 
+unlimited number of function arguments and local variables, which have wasm value types. These
 local values are generally used as registers would be in a traditional architecture, but there
 are some important differences. Because arguments are modeled explicitly and locals are local
 to a function, there is no need for a concept of callee- or caller-saved locals.
 
 
 ### The linear stack
-WebAssembly is a [Harvard](https://en.wikipedia.org/wiki/Harvard_architecture) architecture; 
+WebAssembly is a [Harvard](https://en.wikipedia.org/wiki/Harvard_architecture) architecture;
 this means that code and data are not in the same memory space. No code or code addresses are
 visible in the wasm linear memory space, the only "address" that a function has is its index
 in the wasm function index space. Additionally the wasm implementation's runtime call stack
 (including the return address and function arguments) is not visible in the linear memory either.
 This means that address-taken local C variables need to be on a separate stack in the linear memory
-(herafter called the "linear stack"). It also means that some functions may not need a frame in the 
+(herafter called the "linear stack"). It also means that some functions may not need a frame in the
 linear stack at all.
 
 Instead of registers visible to all functions, WebAssembly has a table of global variables. One of these
-acts as the stack pointer [TODO: describe how stack pointer is designated here, or in object file section] 
+acts as the stack pointer [TODO: describe how stack pointer is designated here, or in object file section]
 [TODO: discuss mutable global requirement].
 
 Each function may have a frame on the linear stack. This stack grows downward
 [TODO: describe how start position is determined].
-The stack pointer global (`SP`) points to the bottom of the stack frame and always has 16-byte alignment. 
-If there are dynamically-sized objects on the stack, a frame pointer (a local variable, `FP`) is used, 
-and it points to the bottom of the static-size objects (those whose sizes are known at compile time). 
+The stack pointer global (`SP`) points to the bottom of the stack frame and always has 16-byte alignment.
+If there are dynamically-sized objects on the stack, a frame pointer (a local variable, `FP`) is used,
+and it points to the bottom of the static-size objects (those whose sizes are known at compile time).
 If objects in the current frame require alignment greater than 16, then a base pointer (another local, `BP`)
 is used, which points to the bottom of the previous frame.
 The stack also has a "red zone" which extends 128 bytes below the stack pointer. If a function
@@ -182,8 +182,8 @@ Position                     | Contents                       | Frame
  `SP` + *d*<br>...<br>`SP`   | dynamic-size objects           | Current
  ...<br>`SP`-128             | small static-size objects      | Current (red zone)
 
-Note: in other ABIs the frame pointer typically points to a saved frame pointer (and return address) 
-at the top of the current frame. In this ABI the frame pointer points to the bottom of the current frame instead. 
+Note: in other ABIs the frame pointer typically points to a saved frame pointer (and return address)
+at the top of the current frame. In this ABI the frame pointer points to the bottom of the current frame instead.
 This is because the constant offset
 field of Wasm load and store instructions are unsigned; addresses of the form `FP` + *n* can be folded
 into a single insruction, e.g. `i32.load offset=n`. This is also why the stack grows downward (so `SP` + *n*
@@ -263,6 +263,101 @@ A parameter is passed directly whenever its classification is not INDIRECT.
 In the "C" calling convention, a function may return at most one WebAssembly
 value. A result whose classification is INDIRECT or contains more than one
 value type is returned indirectly.
+
+There are two calling conventions defined for use at this time. The default
+calling convention is typically referred to as the "C" calling convention and
+was created before [multivalue] was available, thus only
+allows for a single result. The second calling is referred to as
+"wasm-multivalue" and assumes [multivalue] is enabled and additionally applies
+some small tweaks from the previous calling convention learned over time.
+
+The following table shows how all non-`struct` or `union` types are passed in
+both calling conventions:
+
+Type                         | Parameter     | Result   |
+-----------------------------|---------------|----------|
+scalar[^1]                   | direct        | direct   |
+empty struct or union        | ignored       | ignored  |
+singleton struct or union[^2]| direct        | direct   |
+flat struct[^3]              | direct        | direct   |
+other struct or union[^4]    | indirect      | indirect |
+array                        | indirect      | N/A      |
+
+[^1]: Signed 8 and 16-bit scalars are sign-extended, and unsigned 8 and 16-bit
+    scalars are zero-extended before passing or returning. `long double` and
+    `__int128` are passed directly as two `i64` values in paraemters, and in
+    results for the "C" convention they're returned indirectly and for the
+    "wasm-multivalue" calling convention they're returned directly.
+
+[^2]: Any struct or union that recursively (including through nested structs,
+    unions, and arrays) contains just a single scalar value and is not specified
+    to have greater than natural alignment.
+
+[^3]: This is only applicable to the "wasm-multivalue" ABI. Flat structs in
+    parameters are limited two structs with two fields which are themselves
+    (optionally recursively) scalars. A flat struct result requires that every
+    field of a struct is (optionally recursively) a scalar.
+
+[^4]: All other structs/unions not previously covered for both ABIs are
+    indirect. This is because "C" came before [multivalue], and for [multivalue]
+    not everything is represented as direct arguments.
+
+Some example C function signatures, and their corresponding WebAssembly function
+signatures, are:
+
+```c
+
+// [] -> []
+void f1(void);
+
+// [f32 f64] -> [i32]
+int f2(float, double);
+
+// [i32 i64 i64] -> []
+//    |   |   ^ high bits of parameter
+//    |   ^ low bits of parameter
+//    ^ return-pointer
+__int128 f3(long double);
+
+// [] -> []
+struct Foo4 { }
+union Bar4 { }
+Bar4 f4(Foo4);
+
+// [i32] -> [i32]
+struct Foo5 { int a; }
+union Bar5 { int a; }
+Bar5 f5(Foo5);
+
+// [i32 i32] -> []
+//    |   ^ pointer to parameter
+//    ^ return-pointer
+struct Foo6 { int a; int b; }
+Foo6 f6(Foo6);
+
+// [i32 i32] -> [i32 i32]
+struct Foo7 { int a; int b; }
+__wasm_multivalue__
+Foo7 f7(Foo7);
+
+// [] -> [i64 i64]
+__wasm_multivalue__
+__int128 f8(void);
+```
+
+Note that the "C" ABI is the default ABI used in C, and using the
+"wasm-multivalue" ABI requires an explicit opt-in. While the default calling
+convention may change in the future that is not yet planned at this time.
+Additionally note that programs can use either ABI to define functions, but the
+caller and callee calling convention must match when a call is done.
+
+To use the "wasm-multivalue" calling convention the [`multivalue` target
+feature](./Linking.md#target-features-section) must be enabled. It is a complier
+error to use this calling convention when the target feature is not enabled.
+Additionally note that enabling the `multivalue` target feature does not change
+the "C" calling convention, it only enables usage of "wasm-multivalue".
+
+[multivalue]: https://github.com/WebAssembly/multi-value
 
 ## Program startup
 
