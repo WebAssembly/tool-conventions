@@ -14,8 +14,9 @@ versioned separately.
 The version 1 "C" calling convention is designed to work with Release 1.0 of
 the WebAssembly [Specification](https://webassembly.github.io/spec/core/index.html). It does not require any
 [features](https://github.com/WebAssembly/proposals)
-that have not yet been implemented and standardized. Future versions will depend on
-features such as threads and/or multi-value.
+that have not yet been implemented and standardized. The proposed
+"wasm-multivalue" convention requires [multivalue] and does not change the
+version 1 "C" convention.
 
 ## Data Representation
 
@@ -202,21 +203,59 @@ copy of any indirectly passed data that it should not modify. Similarly, types
 can either be returned directly from WebAssembly functions or returned indirectly 
 via a pointer parameter prepended to the parameter list.
 
-Varargs are placed in a buffer by the caller and the last parameter to the
-function is a pointer to that buffer. The callee is allowed to modify the
-contents of the buffer, so the caller is responsible for making a copy of any
-varargs data that the callee should not modify. Arguments are arranged in order
-in the buffer, with each argument placed at the lowest appropriately aligned
-address after the previous argument.
+The caller places variadic arguments in a buffer and passes a pointer to it as
+the last parameter. Both calling conventions use the same buffer layout,
+independent of how their fixed parameters are passed. For types supported as
+variadic arguments, after the language's default argument promotions, each
+argument is stored in the buffer according to its parameter classification
+in the "C" calling convention:
 
-The "C" calling convention classifies each parameter and result as either
-INDIRECT, in which case it is passed indirectly as described above, or as a
-sequence of WebAssembly value types, in which case it is passed directly as
-those values.
+* An ignored argument occupies no buffer space.
+* A directly passed argument is stored by value in its memory representation.
+* An indirectly passed argument is represented by a pointer to a
+  caller-provided copy in linear memory; the buffer contains the pointer, not
+  the object itself.
+
+On wasm32, entries are ordered by argument order. Each entry begins at the
+lowest address after the previous entry that is aligned to at least 4 bytes
+and to the alignment of the stored value. An indirect entry stores an i32
+pointer with 4-byte alignment. Each entry occupies its stored value's size
+rounded up to a multiple of 4 bytes. The buffer pointer is at least 4-byte
+aligned. The callee may modify the buffer and indirectly passed objects, so
+the caller must preserve any data that must not be modified. The C++ ABI
+specifies the construction and destruction of non-trivial arguments. Whether
+a C++ class can be passed through an ellipsis is subject to the language and
+implementation.
+
+For example, two one-byte single-field structs are stored in consecutive
+four-byte slots; an indirectly passed two-integer struct following them is
+represented by an i32 pointer in the next slot.
+
+Retrieving an ignored argument neither aligns nor advances `va_list`.
+
+The existing default calling convention is referred to as "C" and was created
+before [multivalue] was available, so it allows only a single result. The
+proposed "wasm-multivalue" convention requires [multivalue] and makes
+additional changes to argument and result passing.
+
+In both calling conventions, the way a parameter or result is passed is
+determined by *classifying* its type. Classification assigns to each type
+either the class INDIRECT, in which case the parameter or result is passed
+indirectly as described above, or a (possibly empty) sequence of WebAssembly
+value types, in which case the parameter or result is passed directly as that
+sequence of WebAssembly values, in order, subject to the per-convention limits
+described below.
+
+A `void` return type is classified as the empty sequence.
+
+For C++ types, the [Itanium-like C++ ABI](ItaniumLikeC++ABI.md#function-arguments-and-return-values)
+specifies additional rules, including overrides and equivalent types applied
+before the classification and flattening rules below.
 
 #### Classification of scalar types
 
-Scalar types are classified as follows:
+The following scalar types have the same classifications in both calling
+conventions:
 
 C type | Classification
 -|-
@@ -227,7 +266,7 @@ C type | Classification
 `double` | f64
 `long double` | i64, i64 (low bits, then high bits)
 
-An enum is classified as its underlying integer type. 
+An enum is classified as its underlying integer type.
 
 A `_BitInt(N)` is classified as i32 for widths up to 32, i64 for widths
 33–64, and two i64 values (low bits, then high bits) for widths 65–128.
@@ -235,12 +274,13 @@ Its size and alignment are specified in
 [Data Representation](#data-representation).
 
 When passed or returned as an individual scalar i32 value, signed integers
-narrower than 32 bits are sign-extended and unsigned integers narrower than 32
-bits are zero-extended, including from the declared width of a `_BitInt(N)`.
+narrower than 32 bits are sign-extended and unsigned integers narrower than
+32 bits are zero-extended, including from the declared width of a
+`_BitInt(N)`.
 
-#### Classification of aggregate types
+#### Classification in the "C" calling convention
 
-The "C" calling convention classifies aggregate types as follows:
+The "C" calling convention classifies types as follows:
 
 * A scalar type other than `_Complex` is classified as the sequence of value
   types given above.
@@ -250,71 +290,13 @@ The "C" calling convention classifies aggregate types as follows:
   sequence. It is ignored and no values are passed for it, even though its
   size may be nonzero.
 * A struct or union with a single scalar field is classified as the type of
-  that field. A "scalar field" is one which recursively, through nested
-  structs, unions, and arrays, contains just one scalar value and is not
-  specified to have greater than natural alignment. Each enclosing record
-  must have the same size as the scalar. Zero-sized fields and unnamed
-  bit-fields do not contribute scalar values, but their storage still counts
-  toward the record's size. C++ base classes and fields are handled as
-  described in the C++ ABI.
-* All other struct and union types are classified INDIRECT.
-
-A parameter is passed directly whenever its classification is not INDIRECT.
-In the "C" calling convention, a function may return at most one WebAssembly
-value. A result whose classification is INDIRECT or contains more than one
-value type is returned indirectly.
-
-There are two calling conventions defined for use at this time. The default
-calling convention is typically referred to as the "C" calling convention and
-was created before [multivalue] was available, thus only
-allows for a single result. The second calling convention is referred to as
-"wasm-multivalue" and assumes [multivalue] is enabled and additionally applies
-some improvements over the previous calling convention learned over time.
-
-In both calling conventions, the way a parameter or result is passed is
-determined by *classifying* its type. Classification assigns to each type
-either the class INDIRECT, in which case the parameter or result is passed
-indirectly as described above, or a (possibly empty) sequence of WebAssembly
-value types, in which case the parameter or result is passed directly as that
-sequence of WebAssembly values, in order, subject to the per-convention limits
-described below.
-
-For C++ types, the [Itanium-like C++ ABI](ItaniumLikeC++ABI.md) applies in
-addition to these rules. In particular, a class type that is
-[non-trivial for the purposes of calls](https://itanium-cxx-abi.github.io/cxx-abi/abi.html#non-trivial)
-is passed and returned indirectly, regardless of its classification below.
-The C++ ABI also specifies construction and destruction of the objects used
-for these calls.
-
-#### Classification of scalar types
-
-Scalar types are classified identically in both calling conventions:
-
-C type | Classification
--|-
-`_Bool`/`bool`, 8, 16 and 32-bit integers, `enum`, pointers | i32
-64-bit integers | i64
-`__int128_t` / `__uint128_t` | i64, i64 (low bits, then high bits)
-`float` | f32
-`double` | f64
-`long double` | i64, i64 (low bits, then high bits)
-
-When passed or returned as an individual scalar i32 value, signed 8 and
-16-bit integers are sign-extended and unsigned 8 and 16-bit integers are
-zero-extended.
-
-#### Classification in the "C" calling convention
-
-The "C" calling convention classifies types as follows:
-
-* A scalar type is classified as the sequence of value types given above.
-* A zero-sized struct or union is classified as the empty sequence, meaning
-  that it is ignored and no values are passed for it.
-* A struct or union with a single scalar field is classified as the type of
   that field. A "scalar field" of a struct or union is a field which
   recursively, through nested structs, unions, and arrays, contains just a
   single scalar value and is not specified to have greater than natural
-  alignment.
+  alignment. Each enclosing record must have the same size as the scalar.
+  Zero-sized fields and unnamed bit-fields do not contribute scalar values,
+  but their storage still counts toward the record's size. C++ base classes
+  and fields are handled as described in the C++ ABI.
 * All other struct and union types are classified INDIRECT.
 
 A parameter is passed directly whenever its classification is not INDIRECT.
@@ -341,7 +323,9 @@ described below.
 The *flattened fields* of a type are an ordered list of scalar fields, each
 with an assigned byte offset within the object, determined as follows:
 
-* A scalar type flattens to a single field of that type at offset 0.
+* A `_Complex` type flattens as a struct with real and imaginary fields of
+  its corresponding floating-point type, in that order.
+* Other scalar types flatten to a single field of that type at offset 0.
 * A struct flattens to the flattened fields of its members in declaration
   order, each at its offset within the struct.
 * An array flattens to the flattened fields of its elements in index order,
@@ -367,7 +351,7 @@ if any of the following hold:
 
 ##### Classification of flattened fields
 
-In these rules, an *integer unit* is a group of one or more integer fields 
+In these rules, an *integer unit* is a group of one or more integer fields
 represented by a single WebAssembly integer value.
 
 A zero-sized struct or union is classified as the empty sequence, meaning
@@ -378,8 +362,9 @@ follows:
 * An f32 field is classified as an f32 value, and an f64 field is classified
   as an f64 value. Floating-point fields are never bit-packed together with
   other fields.
-* A field wider than 64 bits (`__int128_t`, `__uint128_t`, and `long double`)
-  is treated as two consecutive 8-byte integer fields.
+* A field wider than 64 bits (`__int128_t`, `__uint128_t`, `long double`,
+  and `_BitInt(N)` with *N* greater than 64) is treated as two consecutive
+  8-byte integer fields.
 * Each maximal run of consecutive integer fields is bit-packed into one or
   more integer units:
   * The first field of a run begins the *current integer unit*, whose *base*
@@ -424,7 +409,9 @@ classification contains more than 2 integer (i32 or i64) values, or if its
 classification contains more than 4 floating-point (f32 or f64) values.
 All other parameters are passed directly as their sequence of values. These
 limits apply to each parameter individually; the number of parameters of a
-function is not limited.
+function is not limited by this calling convention. Implementations and
+embeddings may impose limits on the total WebAssembly function signature,
+including parameters introduced by indirect results and varargs.
 
 > Rationale: the limits are chosen so that small aggregates that native ABIs
 > pass in registers — for example an RGBA color made of four 8-bit or 16-bit
@@ -444,10 +431,10 @@ directly as their sequence of values; returning more than one value requires
 [multivalue].
 
 > Rationale: results are classified with the same algorithm as parameters,
-> but with a much higher limit so that any reasonable WebAssembly function
-> signature can be expressed as a C signature, while still ensuring that
-> returning a large struct by value cannot produce a function type exceeding
-> implementation limits on the number of results.
+> but with a much higher limit to support functions needing many results.
+> The limit does not guarantee that every desired WebAssembly signature can
+> be expressed or that every implementation supports the resulting function
+> type.
 
 #### Examples
 
@@ -562,19 +549,46 @@ struct Mixed18 f18(struct Mixed18);
 struct Buffer19 { void *data; uint16_t length; };
 __attribute__((wasm_multivalue))
 struct Buffer19 f19(struct Buffer19);
+
+// [i64] -> [i64]
+enum Wide20 { wide_value = 1LL << 40 };
+__attribute__((wasm_multivalue))
+enum Wide20 f20(enum Wide20);
+
+// [f32 f32] -> [f32 f32]
+//  real and imaginary parts are separate floating-point fields
+__attribute__((wasm_multivalue))
+float _Complex f21(float _Complex);
+
+// [i32 i32] -> []
+//  the "C" convention passes the complex argument and result indirectly
+float _Complex f22(float _Complex);
+
+struct Hundred26 { float values[100]; };
+// [i32] -> [100 f32 values]
+//  the argument exceeds the parameter limit, but the result is within its limit
+__attribute__((wasm_multivalue))
+struct Hundred26 f26(struct Hundred26);
+
+struct HundredOne27 { float values[101]; };
+// [i32 i32] -> [] (return pointer, then parameter pointer)
+//  both the argument and result exceed their respective limits
+__attribute__((wasm_multivalue))
+struct HundredOne27 f27(struct HundredOne27);
 ```
 
 Note that the "C" ABI is the default ABI used in C, and using the
-"wasm-multivalue" ABI requires an explicit opt-in. While the default calling
-convention may change in the future that is not yet planned at this time.
-Additionally note that programs can use either ABI to define functions, but the
-caller and callee calling convention must match when a call is done.
+"wasm-multivalue" ABI would require an explicit opt-in. While the default
+calling convention may change in the future, that is not currently planned.
+When the proposed convention is implemented, programs can use either
+convention to define functions, but the caller and callee calling convention
+must match when a call is made.
 
-To use the "wasm-multivalue" calling convention the [`multivalue` target
-feature](./Linking.md#target-features-section) must be enabled. It is a complier
-error to use this calling convention when the target feature is not enabled.
-Additionally note that enabling the `multivalue` target feature does not change
-the "C" calling convention, it only enables usage of "wasm-multivalue".
+To use the proposed "wasm-multivalue" calling convention the [`multivalue`
+target feature](./Linking.md#target-features-section) must be enabled. It is a
+compiler error to use this calling convention when the target feature is not
+enabled. Enabling the `multivalue` target feature does not change the "C"
+calling convention; it only enables usage of "wasm-multivalue".
 
 [multivalue]: https://github.com/WebAssembly/multi-value
 
