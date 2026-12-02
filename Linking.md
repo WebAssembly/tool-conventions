@@ -289,6 +289,8 @@ The current list of valid `type` codes are:
 
 - `9 / WASM_TARGET_ARCH` - Specifies the target architecture (`wasm32` or `wasm64`).
 
+- `10 / WASM_CUSTOM_SECTION_INFO` - Extra metadata about custom sections.
+
 ### Segment Info Subsection
 
 For `WASM_SEGMENT_INFO` the following fields are present in the
@@ -475,6 +477,39 @@ subsection:
 | arch_len | `varuint32` | length of `arch_str` in bytes                                        |
 | arch_str | `bytes`     | UTF-8 encoding of the target architecture string (`wasm32` or `wasm64`) |
 
+### Custom Section Info Subsection
+
+For `WASM_CUSTOM_SECTION_INFO` the following fields are present in the
+subsection:
+
+| Field    | Type        | Description                          |
+| -------- | ----------- | ------------------------------------ |
+| count    | `varuint32` | number of `entry` in entries         |
+| entries  | `entry*`    | sequence of `entry`                  |
+
+where an `entry` is encoded as:
+
+| Field  | Type        | Description                                   |
+| ------ | ----------- | --------------------------------------------- |
+| index  | `varuint32` | the index of a custom section in the module   |
+| flags  | `varuint32` | a bitfield containing flags for this section  |
+
+As for section symbols, `index` is the position of the section among all
+sections of the module, starting from zero. It must refer to a custom section
+that appears before the "linking" section, and each section may have at most
+one entry. Custom sections without an entry have no flags set. Flags have no
+effect on custom sections that the linker synthesizes rather than copies, such
+as "name", "producers" and "target_features".
+
+Tools must ignore flags they do not know.
+
+The current set of valid flags for custom sections are:
+- `1 / WASM_SECTION_FLAG_EXCLUDE` - The section is only meaningful to tools
+  that consume object files, and must not be included in a linked module. This
+  is similar to `SHF_EXCLUDE` in ELF. It is intended for compiler metadata such
+  as hashes used for incremental compilation, or lists of libraries to link
+  against.
+
 ## Target Features Section
 
 The target features section is an optional custom section with the name
@@ -636,6 +671,25 @@ customs sections with the same name. The section symbol will refer the resulting
 section, this means that the relocation entries addend that refer
 the referred custom section fields shall be adjusted to take new offset
 into account.
+
+When producing a linked (non-relocatable) module, including a shared library,
+custom sections with the `WASM_SECTION_FLAG_EXCLUDE` flag are not included in
+the output, and their relocations are ignored. Relocations against the section
+symbol of an excluded section are resolved as follows:
+
+- In debug sections (whose names start with `.debug_`), they are resolved as if
+  the target had been discarded by COMDAT selection, which typically means a
+  tombstone value.
+- In any other section that is included in the output, they are an error.
+
+When producing a relocatable output, custom sections are merged as described
+above regardless of their flags. The merged section has a flag, known to the
+linker or not, only if every merged input section has it, so that data from
+inputs that do not use a flag is never dropped by a later link.
+
+Linkers that do not know the `WASM_CUSTOM_SECTION_INFO` subsection keep
+excluded sections in their output, and drop the flag from relocatable output.
+This is safe, since it only means that the sections are not removed.
 
 ## COMDATs
 
