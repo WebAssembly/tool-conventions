@@ -180,15 +180,39 @@ A conformant implementation must include support for the following hash function
 For interoperability purposes, a conformant implementation must include support for the following signature systems:
 
 - Ed25519 (RFC8032)
+- SLH-DSA-SHA2-128s (FIPS 205)
+
+| Signature algorithm | Identifier (`signature_id`) | Signature size |
+| ------------------- | --------------------------- | -------------- |
+| Ed25519             | `0x01`                      | 64 bytes       |
+| SLH-DSA-SHA2-128s   | `0x02`                      | 7856 bytes     |
+
+SLH-DSA-SHA2-128s signatures use the pure SLH-DSA interface defined in FIPS 205 (`slh_sign` and `slh_verify`, not the pre-hashed `HashSLH-DSA` variant) with an empty context string (`ctx = ""`).
+
+Per FIPS 205, this prepends the domain separator and context length bytes `0x00 ‖ 0x00` to `"wasmsig" ‖ spec_version ‖ content_type ‖ hash_fn ‖ hashes` before invoking the internal SLH-DSA signing and verification algorithms.
+
+Hedged (randomized) signing is recommended as in FIPS 205, while deterministic signatures verify identically.
+
+A `signed_hashes` record may contain signatures made with different algorithms, such as both Ed25519 and SLH-DSA-SHA2-128s signatures over the same hashes.
+
+When verifying with a given public key, implementations must check that `signature_id` matches the key's algorithm and that `signature_len` matches the expected signature size for that algorithm.
+
+Signatures with a different or unrecognized `signature_id` must be ignored during verification rather than causing an error.
+
+Implementations adding a signature to an already signed module should preserve existing signatures with unrecognized algorithms.
+
+When a module carries both an Ed25519 signature and an SLH-DSA-SHA2-128s signature for compatibility with verifiers that only support Ed25519, an attacker able to forge Ed25519 signatures can also remove the SLH-DSA-SHA2-128s signature.
+
+Verifiers requiring post-quantum security must verify the module with an SLH-DSA-SHA2-128s public key and must not accept an Ed25519 signature as sufficient.
 
 Public and private keys must include the algorithm and parameters they were created for.
 
-| Key type           | Serialized key size | Identifier |
-| ------------------ | ------------------- | ---------- |
-| Ed25519 public key | 1 + 32 bytes        | `0x01`     |
-| Ed25519 key pair   | 1 + 64 bytes        | `0x81`     |
-
-Ed25519 algorithm identifier: `0x01`.
+| Key type                     | Serialized key size | Identifier |
+| ---------------------------- | ------------------- | ---------- |
+| Ed25519 public key           | 1 + 32 bytes        | `0x01`     |
+| Ed25519 key pair             | 1 + 64 bytes        | `0x81`     |
+| SLH-DSA-SHA2-128s public key | 1 + 32 bytes        | `0x02`     |
+| SLH-DSA-SHA2-128s key pair   | 1 + 64 bytes        | `0x82`     |
 
 Representation of Ed25519 keys:
 
@@ -200,7 +224,17 @@ Representation of Ed25519 keys:
 
 `0x81 ‖ secret key (32 bytes) ‖ public key (32 bytes)`
 
-Implementations may support additional signature schemes and key encoding formats.
+Representation of SLH-DSA-SHA2-128s keys (following FIPS 205):
+
+- SLH-DSA-SHA2-128s public key:
+
+`0x02 ‖ PK.seed (16 bytes) ‖ PK.root (16 bytes)`
+
+- SLH-DSA-SHA2-128s key pair:
+
+`0x82 ‖ SK.seed (16 bytes) ‖ SK.prf (16 bytes) ‖ PK.seed (16 bytes) ‖ PK.root (16 bytes)`
+
+Implementations may support additional signature schemes and key encoding formats, such as SubjectPublicKeyInfo and PKCS#8 DER/PEM encodings (RFC 8410 for Ed25519 and RFC 9909 for SLH-DSA).
 
 ## Appendix A. Examples
 
@@ -344,3 +378,24 @@ Variant with two signatures for the same content and key identifiers:
     - `0x01` (Ed25519 identifier)
     - `64` (`signature_len`)
     - `<64 bytes>` (Ed25519(k_second, hashes))
+
+Variant with both Ed25519 and SLH-DSA-SHA2-128s signatures for the same content:
+
+- `0x01` (spec_version)
+- `0x01` (content_type)
+- `0x01` (hash_fn)
+- `1` (signed_hashes_count)
+- signed_hashes:
+  - `3` (hashes_count)
+  - `<96 bytes>` (hashes=SHA-256(sections 1..11) ‖ SHA-256(sections 1..19) ‖ SHA-256(sections 1..22))
+  - `2` (signatures_count)
+  - signature_1:
+    - `0` (`key_id_len` - no key ID)
+    - `0x01` (Ed25519 algorithm identifier)
+    - `64` (`signature_len`)
+    - `<64 bytes>` (Ed25519(k_ed25519, hashes))
+  - signature_2:
+    - `0` (`key_id_len` - no key ID)
+    - `0x02` (SLH-DSA-SHA2-128s algorithm identifier)
+    - `7856` (`signature_len`)
+    - `<7856 bytes>` (SLH-DSA-SHA2-128s(k_slh_dsa, hashes))
