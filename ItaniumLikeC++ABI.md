@@ -47,6 +47,13 @@ class-type fields are ignored, and non-empty base classes are treated like
 fields. An ordinary class-type member is not ignored merely because its type
 is empty.
 
+A class that is empty in this sense is likewise classified as the empty
+sequence in the proposed "wasm-multivalue" calling convention. This takes
+precedence over the flattening restrictions below: when the complete
+parameter or result type is such an empty class, it is ignored rather than
+classified INDIRECT, even if it contains, for example, an empty
+potentially-overlapping member.
+
 For the proposed "wasm-multivalue" calling convention, a non-union C++ class
 is flattened by recursively flattening each direct non-virtual base subobject
 and each non-static data member. The fields retain their offsets within the
@@ -58,7 +65,9 @@ also apply recursively to base subobjects.
 Flattening fails if the type is, or recursively contains, a C++ class with a
 virtual base or a potentially-overlapping non-static data member. The type is
 then classified INDIRECT. These restrictions do not apply to a class merely
-referenced by a pointer or reference.
+referenced by a pointer or reference, and an empty class passed or returned
+by value is ignored as described above even when these restrictions would
+otherwise apply to it.
 
 For example, the following C++ function signatures have the indicated wasm32
 signatures. The `wasm_multivalue` attribute denotes the proposed calling
@@ -72,6 +81,10 @@ Empty23 f23(Empty23);
 struct Member23 { Empty23 e; };
 // [i32 i32] -> [] in the "C" convention (ordinary empty member)
 Member23 f23_member(Member23);
+
+// [] -> [] in the proposed convention: Member23 flattens to no fields
+__attribute__((wasm_multivalue))
+Member23 f23_member_mv(Member23);
 
 struct Base24 { int a; };
 struct Derived24 : Base24 { int b; };
@@ -109,6 +122,26 @@ struct Reuse30 : PadBase30 { char z; };
 //  z occupies a byte of the base subobject's tail padding
 __attribute__((wasm_multivalue))
 Reuse30 f30(Reuse30);
+
+struct OnlyOverlapping31 { [[no_unique_address]] Empty23 e; };
+// [] -> [] (the class is empty, so the potentially-overlapping-member
+//  restriction does not apply)
+__attribute__((wasm_multivalue))
+OnlyOverlapping31 f31(OnlyOverlapping31);
+
+struct Shifted32 { Empty23 pad[2]; unsigned short a; unsigned int b; };
+// [i64] -> [i64] (a unit based at offset 2: a in bits 0-15, b in bits 16-47)
+//  empty members may shift a unit's base to an offset that is not a
+//  multiple of 4
+__attribute__((wasm_multivalue))
+Shifted32 f32(Shifted32);
+
+struct Overlap33 { Empty23 pad[2]; unsigned short a; unsigned int b; unsigned int c; };
+// [i32 i32] -> [] (return pointer, then parameter pointer)
+//  the i64 unit based at offset 2 (holding a and b) would reach into the
+//  unit based at offset 8 (holding c), so the type is classified INDIRECT
+__attribute__((wasm_multivalue))
+Overlap33 f33(Overlap33);
 ```
 
 The following are ideas for additional deviations that are being considered:

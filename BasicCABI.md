@@ -301,7 +301,9 @@ The *flattened fields* of a type are an ordered list of scalar fields, each
 with an assigned byte offset within the object, determined as follows:
 
 * A `_Complex` type flattens as a struct with real and imaginary fields of
-  its corresponding floating-point type, in that order.
+  its corresponding floating-point type, in that order. A `_Complex` type
+  whose element type is not a floating-point type (such as the GNU
+  complex-integer extension) fails to flatten.
 * Other scalar types flatten to a single field of that type at offset 0.
 * A struct flattens to the flattened fields of its members in declaration
   order, each at its offset within the struct.
@@ -319,20 +321,35 @@ fails.
 A type whose flattening fails is classified INDIRECT. Flattening also fails
 if any of the following hold:
 
-* the type, or any struct, union, or array it recursively contains, has
-  greater than natural alignment (e.g. via `_Alignas` or
-  `__attribute__((aligned))`), or has a member with less than natural
-  alignment (e.g. via `__attribute__((packed))`),
+* any flattened field lies at an offset that is not a multiple of its
+  natural alignment — the alignment specified in
+  [Data Representation](#data-representation) for its type, where each of
+  the two 8-byte integer fields of a split wider field has alignment 8 and
+  the single integer field covering a multi-member union is exempt. This
+  occurs when packing (e.g. `__attribute__((packed))` or `#pragma pack`)
+  misaligns a field. Alignment adjustments that leave every flattened field
+  at a naturally aligned offset — including over-aligned types and members —
+  do not by themselves cause flattening to fail: classification depends only
+  on the resulting layout.
 * the type recursively contains a bit-field,
-* the type recursively contains a flexible array member.
+* the type recursively contains a flexible array member,
+* the type recursively contains a field whose type has no classification
+  specified above, such as a vector type, `_Float16`, or an
+  `_Atomic`-qualified type. In particular, aggregates containing vector
+  fields are INDIRECT.
 
 ##### Classification of flattened fields
 
 In these rules, an *integer unit* is a group of one or more integer fields
 represented by a single WebAssembly integer value.
 
-A zero-sized struct or union is classified as the empty sequence, meaning
-that it is ignored and no values are passed for it. Otherwise, the flattened
+A struct or union that is zero-sized, or whose members are, recursively,
+only unnamed bit-fields and zero-sized members, is classified as the empty
+sequence, meaning that it is ignored and no values are passed for it, even
+though its size may be nonzero. This rule takes precedence over the
+flattening failure rules above, and the
+[C++ ABI](ItaniumLikeC++ABI.md#function-arguments-and-return-values) extends
+it to empty classes. Otherwise, the flattened
 fields are mapped to a sequence of WebAssembly values, in offset order, as
 follows:
 
@@ -375,9 +392,25 @@ bytes occupies bits 8 × (*o* − *base*) through 8 × (*o* − *base* + *s*) �
 of the unit's value, counting bits from zero and following the little-endian
 in-memory representation. Fields are never split across two units. Bits of a
 unit that are not covered by any field (padding, and any bits above the last
-field's end) have unspecified contents; in particular, fields narrower than
+field's end, including any bits that would lie beyond the end of the object)
+have unspecified contents; in particular, fields narrower than
 the unit are not sign- or zero-extended within it. Constructing a unit does
 not require reading padding or bytes outside the object.
+
+Finally, taking the values of the classification in offset order, if any
+value's offset is less than the preceding value's offset plus the byte width
+of the preceding value's type (4 bytes for i32 and f32 values, 8 bytes for
+i64 and f64 values), the type is classified INDIRECT.
+
+> Rationale: this guarantees that each value of a classification can be
+> loaded from and stored to the object at its own offset without touching
+> another value's bytes. Because misaligned fields fail to flatten, this
+> cannot occur in C: packing only removes padding, so it cannot place
+> field-free bytes in front of a run of integer fields. It arises only in
+> C++, where empty bases and members can shift a run of
+> integer fields to a base offset that is not a multiple of 4, so that an
+> i64 unit's 8 bytes reach into the following value (see the C++ ABI
+> examples).
 
 ##### Parameter passing
 
@@ -425,31 +458,49 @@ and union use a C extension.
 
 // [] -> []
 void f1(void);
+// [] -> []
+__attribute__((wasm_multivalue))
+void f1mv(void);
 
 // [f32 f64] -> [i32]
 int f2(float, double);
+// [f32 f64] -> [i32]
+__attribute__((wasm_multivalue))
+int f2mv(float, double);
 
 // [i32 i64 i64] -> []
 //    |   |   ^ high bits of parameter
 //    |   ^ low bits of parameter
 //    ^ return-pointer
 __int128 f3(long double);
+// [i64 i64] -> [i64 i64]
+__attribute__((wasm_multivalue))
+__int128 f3mv(long double);
 
 // [] -> []
 struct Foo4 { };
 union Bar4 { };
 union Bar4 f4(struct Foo4);
+// [] -> []
+__attribute__((wasm_multivalue))
+union Bar4 f4mv(struct Foo4);
 
 // [i32] -> [i32]
 struct Foo5 { int a; };
 union Bar5 { int a; };
 union Bar5 f5(struct Foo5);
+// [i32] -> [i32]
+__attribute__((wasm_multivalue))
+union Bar5 f5mv(struct Foo5);
 
 // [i32 i32] -> []
 //    |   ^ pointer to parameter
 //    ^ return-pointer
 struct Foo6 { int a; int b; };
 struct Foo6 f6(struct Foo6);
+// [i32 i32] -> [i32 i32]
+__attribute__((wasm_multivalue))
+struct Foo6 f6mv(struct Foo6);
 
 // [i32 i32] -> [i32 i32]
 //  32-bit integer fields are not packed together
@@ -552,6 +603,60 @@ struct HundredOne27 { float values[101]; };
 //  both the argument and result exceed their respective limits
 __attribute__((wasm_multivalue))
 struct HundredOne27 f27(struct HundredOne27);
+
+// [i32] -> [i32]
+//  the unit's fields span only 3 bytes; bits 24-31 of the value are unspecified
+struct Three31 { uint8_t a; uint8_t b; uint8_t c; };
+__attribute__((wasm_multivalue))
+struct Three31 f31(struct Three31);
+
+// [i64 i64] -> [i64 i64]
+//  a long double field is two 8-byte integer fields
+struct Quad32 { long double ld; };
+__attribute__((wasm_multivalue))
+struct Quad32 f32(struct Quad32);
+
+// [i32 f64] -> [i32 f64]
+//  the alignment padding before d separates the values
+struct Gap33 { uint16_t a; double d; };
+__attribute__((wasm_multivalue))
+struct Gap33 f33(struct Gap33);
+
+// [i32] -> [i64 i64 i64 i64]
+//    ^ pointer to parameter
+//  each long double part is two 8-byte integer fields; four integer values
+//  exceed the parameter limit but not the result limit
+__attribute__((wasm_multivalue))
+long double _Complex f34(long double _Complex);
+
+// [i64 i64 f32 f32 f32 f32] -> [i64 i64 f32 f32 f32 f32]
+//  the integer and floating-point parameter limits are independent
+struct Mix35 { uint64_t a; uint64_t b; float f[4]; };
+__attribute__((wasm_multivalue))
+struct Mix35 f35(struct Mix35);
+
+// [i32] -> [i32 i32 i32 f32]
+//    ^ pointer to parameter
+//  three integer units exceed the integer parameter limit even though only
+//  four values are needed in total
+struct Mix36 { uint32_t a[3]; float f; };
+__attribute__((wasm_multivalue))
+struct Mix36 f36(struct Mix36);
+
+// [i64] -> [i64]
+//  _BitInt fields are placed using their memory size: a's 4-byte storage
+//  occupies bits 0-31 (value bits 0-23), b's byte occupies bits 32-39
+//  (value bits 32-38)
+struct Bits37 { _BitInt(24) a; _BitInt(7) b; };
+__attribute__((wasm_multivalue))
+struct Bits37 f37(struct Bits37);
+
+// [] -> []
+//  a struct containing only unnamed bit-fields is ignored in both
+//  conventions, even though its size is nonzero
+struct Pad38 { int : 4; };
+__attribute__((wasm_multivalue))
+struct Pad38 f38(struct Pad38);
 ```
 
 Note that the "C" ABI is the default ABI used in C, and using the
