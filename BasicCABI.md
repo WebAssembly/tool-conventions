@@ -14,7 +14,7 @@ versioned separately.
 The version 1 "C" calling convention is designed to work with Release 1.0 of
 the WebAssembly [Specification](https://webassembly.github.io/spec/core/index.html). It does not require any
 [features](https://github.com/WebAssembly/proposals)
-that have not yet been implemented and standardized. The proposed
+that have not yet been implemented and standardized. The
 "wasm-multivalue" convention requires [multivalue] and does not change the
 version 1 "C" convention.
 
@@ -211,8 +211,8 @@ the previous argument. This existing buffer convention is unchanged by
 classification. The callee may modify the buffer, so the caller is responsible
 for making a copy of any data it should not modify.
 
-The existing default calling convention is referred to as "C" and allows only 
-a single result. The proposed "wasm-multivalue" convention requires [multivalue] 
+The existing default calling convention is referred to as "C" and allows only
+a single result. The "wasm-multivalue" convention requires [multivalue]
 and makes additional changes to argument and result passing.
 
 In both calling conventions, the way a parameter or result is passed is
@@ -267,21 +267,19 @@ The "C" calling convention classifies types as follows:
   sequence. It is ignored and no values are passed for it, even though its
   size may be nonzero.
 * A struct or union with a single scalar field is classified as the type of
-  that field. A "scalar field" of a struct or union is a field which
-  recursively, through nested structs, unions, and arrays, contains just a
-  single scalar value and is not specified to have greater than natural
-  alignment. Each enclosing record must have the same size as the scalar.
-  Zero-sized fields and unnamed bit-fields do not contribute scalar values,
-  but their storage still counts toward the record's size. C++ base classes
-  and fields are handled as described in the C++ ABI.
+  that field. A "scalar field" is one which recursively, through nested
+  structs, unions, and arrays, contains just one scalar value and is not
+  specified to have greater than natural alignment. Each enclosing record
+  must have the same size as the scalar. Zero-sized fields and unnamed
+  bit-fields do not contribute scalar values, but their storage still counts
+  toward the record's size. C++ base classes and fields are handled as
+  described in the C++ ABI.
 * All other struct and union types are classified INDIRECT.
 
 A parameter is passed directly whenever its classification is not INDIRECT.
-
-In the "C" calling convention, a function may return at most one WebAssembly 
-value. A result whose classification is INDIRECT, or whose classification 
-contains more than one value type (such as the 128-bit scalars), is returned 
-indirectly.
+In the "C" calling convention, a function may return at most one WebAssembly
+value. A result whose classification is INDIRECT or contains more than one
+value type is returned indirectly.
 
 #### Classification in the "wasm-multivalue" calling convention
 
@@ -450,7 +448,7 @@ directly as their sequence of values; returning more than one value requires
 
 Some example C function signatures, and their corresponding wasm32 function
 signatures, are shown below. `__attribute__((wasm_multivalue))` denotes the
-proposed calling convention. The empty struct
+"wasm-multivalue" calling convention. The empty struct
 and union use a C extension.
 
 ```c
@@ -662,11 +660,10 @@ struct Pad38 f38(struct Pad38);
 Note that the "C" ABI is the default ABI used in C, and using the
 "wasm-multivalue" ABI would require an explicit opt-in. While the default
 calling convention may change in the future, that is not currently planned.
-When the proposed convention is implemented, programs can use either
-convention to define functions, but the caller and callee calling convention
-must match when a call is made.
+Programs can use either convention to define functions, but the caller and 
+callee calling convention must match when a call is made.
 
-To use the proposed "wasm-multivalue" calling convention the [`multivalue`
+To use the "wasm-multivalue" calling convention the [`multivalue`
 target feature](./Linking.md#target-features-section) must be enabled. It is a
 compiler error to use this calling convention when the target feature is not
 enabled. Enabling the `multivalue` target feature does not change the "C"

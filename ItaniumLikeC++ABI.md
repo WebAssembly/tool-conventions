@@ -48,13 +48,13 @@ fields. An ordinary class-type member is not ignored merely because its type
 is empty.
 
 A class that is empty in this sense is likewise classified as the empty
-sequence in the proposed "wasm-multivalue" calling convention. This takes
+sequence in the "wasm-multivalue" calling convention. This takes
 precedence over the flattening restrictions below: when the complete
 parameter or result type is such an empty class, it is ignored rather than
 classified INDIRECT, even if it contains, for example, an empty
 potentially-overlapping member.
 
-For the proposed "wasm-multivalue" calling convention, a non-union C++ class
+For the "wasm-multivalue" calling convention, a non-union C++ class
 is flattened by recursively flattening each direct non-virtual base subobject
 and each non-static data member. The fields retain their offsets within the
 complete object and are ordered by increasing offset. An empty base contributes
@@ -70,8 +70,8 @@ by value is ignored as described above even when these restrictions would
 otherwise apply to it.
 
 For example, the following C++ function signatures have the indicated wasm32
-signatures. The `wasm_multivalue` attribute denotes the proposed calling
-convention and may not yet be implemented.
+signatures. The `wasm_multivalue` attribute denotes the "wasm-multivalue"
+calling convention.
 
 ```c++
 struct Empty23 {};
@@ -82,7 +82,7 @@ struct Member23 { Empty23 e; };
 // [i32 i32] -> [] in the "C" convention (ordinary empty member)
 Member23 f23_member(Member23);
 
-// [] -> [] in the proposed convention: Member23 flattens to no fields
+// [] -> [] in the "wasm-multivalue" convention: Member23 flattens to no fields
 __attribute__((wasm_multivalue))
 Member23 f23_member_mv(Member23);
 
