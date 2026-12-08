@@ -1,16 +1,17 @@
 This document describes the "Basic" C ABI for WebAssembly. As mentioned in
-[README](README.md), it's not the only possible C ABI. It is the ABI that the
-clang/LLVM WebAssembly backend is currently using, and any other C or C++
-compiler wishing to be ABI-compatible with it.
+[README](README.md), it's not the only possible C ABI. Its "C" calling
+convention is used by the clang/LLVM WebAssembly backend and by other C or C++
+compilers wishing to be ABI-compatible with it.
 
 # Versioning and Machine interface
 
 The current version of this ABI is *1*.
 
-This ABI is designed to work with Release 1.0 of the WebAssembly [Specification](https://webassembly.github.io/spec/core/index.html). It does not require any 
+The version 1 "C" calling convention is designed to work with Release 1.0 of
+the WebAssembly [Specification](https://webassembly.github.io/spec/core/index.html). It does not require any
 [features](https://github.com/WebAssembly/proposals)
 that have not yet been implemented and standardized. Future versions will depend on
-features such as threads and/or multi-value.
+features such as threads and/or multi-vaue.
 
 ## Data Representation
 
@@ -32,8 +33,9 @@ General type | C Type | `sizeof` | Alignment (bytes) | Wasm Value Type
  Integer | `unsigned char` | 1 | 1 | i32
  Integer | `short` / `signed short` | 2 | 2 | i32
  Integer | `unsigned short` | 2 | 2 | i32
- Integer | `int` / `signed int` / `enum` | 4 | 4 | i32
+ Integer | `int` / `signed int` | 4 | 4 | i32
  Integer | `unsigned int` | 4 | 4 | i32
+ Integer | `enum` | underlying type | underlying type | underlying type
  Integer | `long` / `signed long` | 4 | 4 | i32
  Integer | `unsigned long` | 4 | 4 | i32
  Integer | `long long` / `signed long long` | 8 | 8 | i64
@@ -49,22 +51,34 @@ General type | C Type | `sizeof` | Alignment (bytes) | Wasm Value Type
  * `long double` values correspond to 128-bit IEEE-754 quad-precision binary128 values.
  Operations on these values are currently implemented as calls to
  compiler-rt library functions.
- * A null pointer (for all types) has the value zero
+ * A null object or function pointer has the value zero. C++ pointers to
+   members have distinct representations; in particular, a null pointer to
+   a data member has the value `-1` (see the
+   [Itanium-like C++ ABI](ItaniumLikeC++ABI.md)).
  * The `size_t` type is defined as `unsigned long`.
- * An `enum` is `i32` if all the members of the `enum` can be represented
-   by an `int`.
-   An `enum` is `i32` if all the members of the `enum` can be represented
-   by an `unsigned int`.
-   Otherwise, if a compiler supports such an `enum`, it would use `i64`
-   for the `enum`.
+ * An `enum` uses the size, alignment, and Wasm value type of its underlying
+   integer type. An enum without a fixed underlying type uses a 32-bit type
+   if its values fit in `int` or `unsigned int`; otherwise, if the compiler
+   supports such an enum, it uses a 64-bit type.
  * Emscripten uses 8 byte alignment for `long double`.
  * `__int128_t` and `__uint128_t` are passed as two `i64`s in little-endian
    order, and are otherwise represented in the ABI as a struct containing two
    `i64` fields, in little-endian order.
  * `_Complex` types are represented in the ABI as a struct containing two
    corresponding floating-point fields, real and imaginary.
- * `_BitInt(N)` types are supported up to width 128 and are represented as the
-   smallest same-signedness Integer type with at least as many bits.
+ * `_BitInt(N)` types are supported up to width 128. Their Wasm value types
+   match the smallest same-signedness integer type with at least *N* bits,
+   but their memory size and alignment are as follows:
+
+   Width *N* | Size (bytes) | Alignment (bytes)
+   -|-|-
+   1–8 | 1 | 1
+   9–16 | 2 | 2
+   17–32 | 4 | 4
+   33–64 | 8 | 8
+   65–128 | 16 | 8
+
+   Bits in the storage beyond the declared width may be unspecified.
 
 **Aggregates and Unions**
 
@@ -178,32 +192,11 @@ or in-field crash reporting. Future ABIs may designate a convention for determin
 ### Function arguments and return values
 
 Types can be passed directly via WebAssembly function parameters or indirectly
-via a pointer parameter that points to the value in memory. The callee is
-allowed to modify the contents of that memory, so the caller is responsible for
-making a copy of any indirectly passed data that the callee should not modify.
-Similarly, types can either be returned directly from WebAssembly functions or
-returned indirectly via a pointer parameter prepended to the parameter list.
-
-Type                         | Parameter     | Result   |
------------------------------|---------------|----------|
-scalar[1]                    | direct        | direct   |
-empty struct or union        | ignored       | ignored  |
-singleton struct or union[2] | direct        | direct   |
-other struct or union[3]     | indirect      | indirect |
-array                        | indirect      | N/A      |
-
-[1] `long double` and `__int128` are passed directly as two `i64` values.
-Signed 8 and 16-bit scalars are sign-extended, and unsigned 8 and 16-bit
-scalars are zero-extended before passing or returning.
-
-[2] Any struct or union that recursively (including through nested structs,
-unions, and arrays) contains just a single scalar value and is not specified to
-have greater than natural alignment.
-
-[3] This calling convention was defined before
-[multivalue](https://github.com/WebAssembly/multi-value) was standardized. A new
-default calling convention that changes this behavior and takes advantage of
-multivalue may be introduced in the future.
+via a pointer parameter that points to the value in linear memory. The callee
+is allowed to modify that memory, so the caller is responsible for making a
+copy of any indirectly passed data that it should not modify. Similarly, a
+result can be returned directly or indirectly via a pointer parameter prepended
+to the parameter list.
 
 Varargs are placed in a buffer by the caller and the last parameter to the
 function is a pointer to that buffer. The callee is allowed to modify the
@@ -211,6 +204,59 @@ contents of the buffer, so the caller is responsible for making a copy of any
 varargs data that the callee should not modify. Arguments are arranged in order
 in the buffer, with each argument placed at the lowest appropriately aligned
 address after the previous argument.
+
+The "C" calling convention classifies each parameter and result as either
+INDIRECT, in which case it is passed indirectly as described above, or as a
+sequence of WebAssembly value types, in which case it is passed directly as
+those values.
+
+#### Classification of scalar types
+
+Scalar types are classified as follows:
+
+C type | Classification
+-|-
+`_Bool`/`bool`, 8-, 16-, and 32-bit integers, pointers | i32
+64-bit integers | i64
+`__int128_t` / `__uint128_t` | i64, i64 (low bits, then high bits)
+`float` | f32
+`double` | f64
+`long double` | i64, i64 (low bits, then high bits)
+
+An enum is classified as its underlying integer type. A `_BitInt(N)` has the
+same classification as the integer type specified in
+[Data Representation](#data-representation). Its actual memory size and
+alignment, as specified there, are used when classifying aggregates.
+
+When passed or returned as an individual scalar i32 value, signed integers
+narrower than 32 bits are sign-extended and unsigned integers narrower than 32
+bits are zero-extended, including from the declared width of a `_BitInt(N)`.
+
+#### Classification of aggregate types
+
+The "C" calling convention classifies aggregate types as follows:
+
+* A scalar type other than `_Complex` is classified as the sequence of value
+  types given above.
+* A `_Complex` type is classified INDIRECT.
+* A struct or union that is zero-sized, or whose members are, recursively,
+  only unnamed bit-fields and zero-sized members, is classified as the empty
+  sequence. It is ignored and no values are passed for it, even though its
+  size may be nonzero.
+* A struct or union with a single scalar field is classified as the type of
+  that field. A "scalar field" is one which recursively, through nested
+  structs, unions, and arrays, contains just one scalar value and is not
+  specified to have greater than natural alignment. Each enclosing record
+  must have the same size as the scalar. Zero-sized fields and unnamed
+  bit-fields do not contribute scalar values, but their storage still counts
+  toward the record's size. C++ base classes and fields are handled as
+  described in the C++ ABI.
+* All other struct and union types are classified INDIRECT.
+
+A parameter is passed directly whenever its classification is not INDIRECT.
+In the "C" calling convention, a function may return at most one WebAssembly
+value. A result whose classification is INDIRECT or contains more than one
+value type is returned indirectly.
 
 ## Program startup
 
