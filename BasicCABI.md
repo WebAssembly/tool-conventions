@@ -194,9 +194,9 @@ or in-field crash reporting. Future ABIs may designate a convention for determin
 Types can be passed directly via WebAssembly function parameters or indirectly
 via a pointer parameter that points to the value in linear memory. The callee
 is allowed to modify that memory, so the caller is responsible for making a
-copy of any indirectly passed data that it should not modify. Similarly, a
-result can be returned directly or indirectly via a pointer parameter prepended
-to the parameter list.
+copy of any indirectly passed data that it should not modify. Similarly, types
+can either be returned directly from WebAssembly functions or returned indirectly 
+via a pointer parameter prepended to the parameter list.
 
 Varargs are placed in a buffer by the caller and the last parameter to the
 function is a pointer to that buffer. The callee is allowed to modify the
