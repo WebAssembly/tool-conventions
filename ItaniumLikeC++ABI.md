@@ -21,7 +21,7 @@ The following is a brief summary of deviations from this base:
 ## Function arguments and return values
 
 The [Basic C ABI](BasicCABI.md#function-arguments-and-return-values) defines
-the calling conventions and their classification rules. The following C++
+the "C" calling convention and its classification rules. The following C++
 rules modify how those rules apply.
 
 A class type that is

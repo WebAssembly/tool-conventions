@@ -1,11 +1,15 @@
 This document describes the "Basic" C ABI for WebAssembly. As mentioned in
-[README](README.md), it's not the only possible C ABI. Its "C" calling
-convention is used by the clang/LLVM WebAssembly backend and by other C or C++
-compilers wishing to be ABI-compatible with it.
+[README](README.md), it's not the only possible C ABI. The Basic C ABI covers
+data representation, function calls, and other conventions. Its default
+calling convention, called "C", is used by the clang/LLVM WebAssembly backend
+and by other C or C++ compilers wishing to be ABI-compatible with it.
 
 # Versioning and Machine interface
 
-The current version of this ABI is *1*.
+The current version of the Basic C ABI is *1*. This version covers the
+shared ABI rules in this document and the default "C" calling convention.
+It does not assign a version to other calling conventions, which may be
+versioned separately.
 
 The version 1 "C" calling convention is designed to work with Release 1.0 of
 the WebAssembly [Specification](https://webassembly.github.io/spec/core/index.html). It does not require any
