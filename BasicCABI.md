@@ -22,7 +22,7 @@ version 1 "C" convention.
 
 **Scalar Types**
 
-The ABI for the currently-specifed version of WebAssembly (also known as "wasm32") uses an "ILP32" data model,
+The ABI for the currently-specifed version of WebAssembly (also known as "wasm32") uses an "ILP32" data model, 
 where `int`, `long`, and pointer types are 32 bits. It is expected that the proposed extension to allow memories
 larger than 4GB ("wasm64") will use an "LP64" data model, where `int` is 32 bits while `pointer` and `long` are
 64 bits.
@@ -52,7 +52,7 @@ General type | C Type | `sizeof` | Alignment (bytes) | Wasm Value Type
  Floating point | `double` | 8 | 8 | f64
  Floating point | `long double` | 16 | 16 | (none)
  Floating point | `long double` (Emscripten) | 16 | 8 | (none)
-
+ 
  * `long double` values correspond to 128-bit IEEE-754 quad-precision binary128 values.
  Operations on these values are currently implemented as calls to
  compiler-rt library functions.
@@ -141,31 +141,31 @@ to understand them.
 
 ## Locals and the stack frame
 WebAssembly does not have registers in the style of hardware architectures. Instead it has an
-unlimited number of function arguments and local variables, which have wasm value types. These
+unlimited number of function arguments and local variables, which have wasm value types. These 
 local values are generally used as registers would be in a traditional architecture, but there
 are some important differences. Because arguments are modeled explicitly and locals are local
 to a function, there is no need for a concept of callee- or caller-saved locals.
 
 
 ### The linear stack
-WebAssembly is a [Harvard](https://en.wikipedia.org/wiki/Harvard_architecture) architecture;
+WebAssembly is a [Harvard](https://en.wikipedia.org/wiki/Harvard_architecture) architecture; 
 this means that code and data are not in the same memory space. No code or code addresses are
 visible in the wasm linear memory space, the only "address" that a function has is its index
 in the wasm function index space. Additionally the wasm implementation's runtime call stack
 (including the return address and function arguments) is not visible in the linear memory either.
 This means that address-taken local C variables need to be on a separate stack in the linear memory
-(herafter called the "linear stack"). It also means that some functions may not need a frame in the
+(herafter called the "linear stack"). It also means that some functions may not need a frame in the 
 linear stack at all.
 
 Instead of registers visible to all functions, WebAssembly has a table of global variables. One of these
-acts as the stack pointer [TODO: describe how stack pointer is designated here, or in object file section]
+acts as the stack pointer [TODO: describe how stack pointer is designated here, or in object file section] 
 [TODO: discuss mutable global requirement].
 
 Each function may have a frame on the linear stack. This stack grows downward
 [TODO: describe how start position is determined].
-The stack pointer global (`SP`) points to the bottom of the stack frame and always has 16-byte alignment.
-If there are dynamically-sized objects on the stack, a frame pointer (a local variable, `FP`) is used,
-and it points to the bottom of the static-size objects (those whose sizes are known at compile time).
+The stack pointer global (`SP`) points to the bottom of the stack frame and always has 16-byte alignment. 
+If there are dynamically-sized objects on the stack, a frame pointer (a local variable, `FP`) is used, 
+and it points to the bottom of the static-size objects (those whose sizes are known at compile time). 
 If objects in the current frame require alignment greater than 16, then a base pointer (another local, `BP`)
 is used, which points to the bottom of the previous frame.
 The stack also has a "red zone" which extends 128 bytes below the stack pointer. If a function
@@ -183,8 +183,8 @@ Position                     | Contents                       | Frame
  `SP` + *d*<br>...<br>`SP`   | dynamic-size objects           | Current
  ...<br>`SP`-128             | small static-size objects      | Current (red zone)
 
-Note: in other ABIs the frame pointer typically points to a saved frame pointer (and return address)
-at the top of the current frame. In this ABI the frame pointer points to the bottom of the current frame instead.
+Note: in other ABIs the frame pointer typically points to a saved frame pointer (and return address) 
+at the top of the current frame. In this ABI the frame pointer points to the bottom of the current frame instead. 
 This is because the constant offset
 field of Wasm load and store instructions are unsigned; addresses of the form `FP` + *n* can be folded
 into a single insruction, e.g. `i32.load offset=n`. This is also why the stack grows downward (so `SP` + *n*
@@ -243,7 +243,7 @@ C type | Classification
 `double` | f64
 `long double` | i64, i64 (low bits, then high bits)
 
-An enum is classified as its underlying integer type.
+An enum is classified as its underlying integer type. 
 
 A `_BitInt(N)` is classified as i32 for widths up to 32, i64 for widths
 33–64, and two i64 values (low bits, then high bits) for widths 65–128.
