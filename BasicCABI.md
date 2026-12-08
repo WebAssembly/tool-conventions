@@ -11,7 +11,7 @@ The version 1 "C" calling convention is designed to work with Release 1.0 of
 the WebAssembly [Specification](https://webassembly.github.io/spec/core/index.html). It does not require any
 [features](https://github.com/WebAssembly/proposals)
 that have not yet been implemented and standardized. Future versions will depend on
-features such as threads and/or multi-vaue.
+features such as threads and/or multi-value.
 
 ## Data Representation
 
