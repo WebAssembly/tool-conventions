@@ -223,10 +223,12 @@ C type | Classification
 `double` | f64
 `long double` | i64, i64 (low bits, then high bits)
 
-An enum is classified as its underlying integer type. A `_BitInt(N)` has the
-same classification as the integer type specified in
-[Data Representation](#data-representation). Its actual memory size and
-alignment, as specified there, are used when classifying aggregates.
+An enum is classified as its underlying integer type. 
+
+A `_BitInt(N)` is classified as i32 for widths up to 32, i64 for widths
+33–64, and two i64 values (low bits, then high bits) for widths 65–128.
+Its size and alignment are specified in
+[Data Representation](#data-representation).
 
 When passed or returned as an individual scalar i32 value, signed integers
 narrower than 32 bits are sign-extended and unsigned integers narrower than 32
