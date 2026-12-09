@@ -12,10 +12,9 @@ It does not assign a version to other calling conventions, which may be
 versioned separately.
 
 The version 1 "C" calling convention is designed to work with Release 1.0 of
-the WebAssembly [Specification](https://webassembly.github.io/spec/core/index.html). It does not require any
-[features](https://github.com/WebAssembly/proposals)
-that have not yet been implemented and standardized. Future versions will depend on
-features such as threads and/or multi-value.
+the WebAssembly [Specification](https://webassembly.github.io/spec/core/index.html).
+It does not require later WebAssembly features, including features that have since been 
+standardized, such as multi-value return.
 
 ## Data Representation
 
@@ -212,7 +211,8 @@ address after the previous argument.
 The "C" calling convention classifies each parameter and result as either
 INDIRECT, in which case it is passed indirectly as described above, or as a
 sequence of WebAssembly value types, in which case it is passed directly as
-those values.
+those values, subject to the parameter and result passing rules below.
+A `void` return type is classified as the empty sequence.
 
 #### Classification of scalar types
 
@@ -237,6 +237,8 @@ Its size and alignment are specified in
 When passed or returned as an individual scalar i32 value, signed integers
 narrower than 32 bits are sign-extended and unsigned integers narrower than 32
 bits are zero-extended, including from the declared width of a `_BitInt(N)`.
+For `_BitInt(N)` values wider than 32 bits, bits beyond the declared width in
+the i64 value(s) are unspecified.
 
 #### Classification of aggregate types
 
@@ -245,18 +247,21 @@ The "C" calling convention classifies aggregate types as follows:
 * A scalar type other than `_Complex` is classified as the sequence of value
   types given above.
 * A `_Complex` type is classified INDIRECT.
+* A struct or union containing a flexible array member, including through
+  nested aggregates, is classified INDIRECT. This takes precedence over the
+  empty and single-scalar rules below.
 * A struct or union that is zero-sized, or whose members are, recursively,
   only unnamed bit-fields and zero-sized members, is classified as the empty
   sequence. It is ignored and no values are passed for it, even though its
   size may be nonzero.
 * A struct or union with a single scalar field is classified as the type of
   that field. A "scalar field" is one which recursively, through nested
-  structs, unions, and arrays, contains just one scalar value and is not
-  specified to have greater than natural alignment. Each enclosing record
-  must have the same size as the scalar. Zero-sized fields and unnamed
+  structs, unions, and arrays, contains just one scalar value. Each enclosing
+  record must have the same size as the scalar. Zero-sized fields and unnamed
   bit-fields do not contribute scalar values, but their storage still counts
   toward the record's size. C++ base classes and fields are handled as
-  described in the C++ ABI.
+  described in the C++ ABI. A narrow integer field is not sign- or
+  zero-extended; the remaining bits of its i32 value are unspecified.
 * All other struct and union types are classified INDIRECT.
 
 A parameter is passed directly whenever its classification is not INDIRECT.
