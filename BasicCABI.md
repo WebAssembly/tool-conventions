@@ -1,8 +1,9 @@
 This document describes the "Basic" C ABI for WebAssembly. As mentioned in
 [README](README.md), it's not the only possible C ABI. The Basic C ABI covers
-data representation, function calls, and other conventions. Its default
-calling convention, called "C", is used by the clang/LLVM WebAssembly backend
-and by other C or C++ compilers wishing to be ABI-compatible with it.
+data representation, function calls, and other conventions. It specifies two
+calling conventions: the default "C" convention and "wasm-multivalue".
+The "C" convention is used by the clang/LLVM WebAssembly backend and by other
+C or C++ compilers wishing to be ABI-compatible with it.
 
 # Versioning and Machine interface
 
@@ -203,25 +204,23 @@ copy of any indirectly passed data that it should not modify. Similarly, types
 can either be returned directly from WebAssembly functions or returned indirectly 
 via a pointer parameter prepended to the parameter list.
 
-Variadic arguments are placed in a buffer by the caller, and the last
-parameter to the function is a pointer to that buffer. Arguments are arranged
-in order, with each placed at the lowest appropriately aligned address after
-the previous argument. This existing buffer convention is unchanged by
-"wasm-multivalue"; variadic arguments are not flattened using its aggregate
-classification. The callee may modify the buffer, so the caller is responsible
-for making a copy of any data it should not modify.
+Varargs are placed in a buffer by the caller and the last parameter to the
+function is a pointer to that buffer. The callee is allowed to modify the
+contents of the buffer, so the caller is responsible for making a copy of any
+varargs data that the callee should not modify. Arguments are arranged in order
+in the buffer, with each argument placed at the lowest appropriately aligned
+address after the previous argument. This applies to both calling conventions;
+variadic arguments are not flattened by "wasm-multivalue".
 
-The existing default calling convention is referred to as "C" and allows only
-a single result. The "wasm-multivalue" convention requires [multivalue]
-and makes additional changes to argument and result passing.
+The "wasm-multivalue" calling convention must be explicitly selected and
+requires the [`multivalue` target feature](./Linking.md#target-features-section);
+using it without that feature is a compiler error. Enabling the feature does
+not change the default "C" calling convention.
 
-In both calling conventions, the way a parameter or result is passed is
-determined by *classifying* its type. Classification assigns to each type
-either the class INDIRECT, in which case the parameter or result is passed
-indirectly as described above, or a (possibly empty) sequence of WebAssembly
-value types, in which case the parameter or result is passed directly as that
-sequence of WebAssembly values, in order, subject to the per-convention limits
-described below.
+Both calling conventions classify each parameter and result as either INDIRECT,
+in which case it is passed indirectly as described above, or as a sequence of
+WebAssembly value types, in which case it is passed directly as those values,
+in order, subject to the parameter and result passing rules below.
 
 A `void` return type is classified as the empty sequence.
 
@@ -251,9 +250,8 @@ Its size and alignment are specified in
 [Data Representation](#data-representation).
 
 When passed or returned as an individual scalar i32 value, signed integers
-narrower than 32 bits are sign-extended and unsigned integers narrower than
-32 bits are zero-extended, including from the declared width of a
-`_BitInt(N)`.
+narrower than 32 bits are sign-extended and unsigned integers narrower than 32
+bits are zero-extended, including from the declared width of a `_BitInt(N)`.
 For `_BitInt(N)` values wider than 32 bits, bits beyond the declared width in
 the i64 value(s) are unspecified.
 
@@ -661,18 +659,6 @@ struct Pad38 { int : 4; };
 __attribute__((wasm_multivalue))
 struct Pad38 f38(struct Pad38);
 ```
-
-Note that the "C" ABI is the default ABI used in C, and using the
-"wasm-multivalue" ABI would require an explicit opt-in. While the default
-calling convention may change in the future, that is not currently planned.
-Programs can use either convention to define functions, but the caller and 
-callee calling convention must match when a call is made.
-
-To use the "wasm-multivalue" calling convention the [`multivalue`
-target feature](./Linking.md#target-features-section) must be enabled. It is a
-compiler error to use this calling convention when the target feature is not
-enabled. Enabling the `multivalue` target feature does not change the "C"
-calling convention; it only enables usage of "wasm-multivalue".
 
 [multivalue]: https://github.com/WebAssembly/multi-value
 
