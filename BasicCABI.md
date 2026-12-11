@@ -129,8 +129,9 @@ Bitfield type | Witdh *w* | Range
 
 **SIMD Vector types**
 
-The ABI for vector types is not stable and may change as new optimization opportunities are
-found.
+The ABI for vector types in the "C" calling convention is not stable and may
+change as new optimization opportunities are found. The "wasm-multivalue"
+calling convention specifies vector argument and result classification below.
 
 # Function Calling Sequence
 This section describes the standard function calling sequence, including stack frame
@@ -288,9 +289,10 @@ value type is returned indirectly.
 
 The "wasm-multivalue" calling convention classifies an aggregate by
 *flattening* it into its leaf scalar fields and mapping those fields onto a
-sequence of WebAssembly values. Integer fields are *bit-packed* into i32 and
-i64 values, while floating-point fields are kept as individual f32 and f64
-values.
+sequence of WebAssembly values. Small integer fields are *bit-packed* into
+i32 values, while larger integer fields and floating-point fields are kept
+as individual values. Vectors are either kept as vector fields or flattened
+into lane fields, as described below.
 
 For these rules, the term *integer field* includes fields of integer and enumeration
 types, pointer types (including pointers to functions), and the synthetic integer fields
@@ -305,6 +307,14 @@ with an assigned byte offset within the object, determined as follows:
   its corresponding floating-point type, in that order. A `_Complex` type
   whose element type is not a floating-point type (such as the GNU
   complex-integer extension) fails to flatten.
+* A 128-bit vector flattens as follows:
+  * With `simd128`, it flattens to a single field of the vector type at offset 0.
+  * Without `simd128`, it flattens to one field per lane, in lane order.
+    Each field has the type and bits of the corresponding vector element.
+    The field for lane *i* has offset *i* times the lane size in bytes.
+    The element type must be an 8-, 16-, 32-, or 64-bit integer, `float`,
+    or `double`; otherwise flattening fails.
+* Other vector types fail to flatten.
 * Other scalar types flatten to a single field of that type at offset 0.
 * A struct flattens to the flattened fields of its members in declaration
   order, each at its offset within the struct.
@@ -322,22 +332,19 @@ fails.
 A type whose flattening fails is classified INDIRECT. Flattening also fails
 if any of the following hold:
 
-* any flattened field lies at an offset that is not a multiple of its
-  natural alignment — the alignment specified in
-  [Data Representation](#data-representation) for its type, where each of
-  the two 8-byte integer fields of a split wider field has alignment 8 and
-  the single integer field covering a multi-member union is exempt. This
+* any flattened field or 128-bit vector lies at an offset that is not a
+  multiple of its natural alignment — the alignment specified in
+  [Data Representation](#data-representation) for its type, or, for a
+  vector, its natural alignment according to the target's vector layout rules.
+  A vector's alignment is checked even when it is flattened into lanes.
+  Each of the two 8-byte integer fields of a split wider field has alignment
+  8, and the single integer field covering a multi-member union is exempt. This
   occurs when packing (e.g. `__attribute__((packed))` or `#pragma pack`)
-  misaligns a field. Alignment adjustments that leave every flattened field
-  at a naturally aligned offset — including over-aligned types and members —
-  do not by themselves cause flattening to fail: classification depends only
-  on the resulting layout.
+  misaligns a field.
 * the type recursively contains a bit-field,
 * the type recursively contains a flexible array member,
 * the type recursively contains a field whose type has no classification
-  specified above, such as a vector type, `_Float16`, or an
-  `_Atomic`-qualified type. In particular, aggregates containing vector
-  fields are INDIRECT.
+  specified above, such as `_Float16` or an `_Atomic`-qualified type.
 
 ##### Classification of flattened fields
 
@@ -357,30 +364,27 @@ follows:
 * An f32 field is classified as an f32 value, and an f64 field is classified
   as an f64 value. Floating-point fields are never bit-packed together with
   other fields.
-* A field wider than 64 bits (`__int128_t`, `__uint128_t`, `long double`,
-  and `_BitInt(N)` with *N* greater than 64) is treated as two consecutive
-  8-byte integer fields.
-* Each maximal run of consecutive integer fields is bit-packed into one or
-  more integer units:
+* A 128-bit vector field is classified as one v128 value with the same bits
+  as a `v128.load` from the field's in-memory representation.
+* An integer or `long double` field wider than 64 bits (`__int128_t`,
+  `__uint128_t`, `long double`, and `_BitInt(N)` with *N* greater than 64)
+  is treated as two consecutive 8-byte integer fields.
+* An integer field of 4 bytes or more is classified individually as i32 if
+  it is 4 bytes, or i64 if it is larger. It does not share an integer unit
+  with another field.
+* Each maximal run of consecutive integer fields smaller than 4 bytes is
+  bit-packed into one or more i32 integer units:
   * The first field of a run begins the *current integer unit*, whose *base*
     is that field's offset.
   * For each subsequent field in the run, add it to the current integer unit
-    if the field lies entirely within the 8 bytes starting at that unit's
-    base and the unit would contain at most one field of 4 bytes or more.
-    Otherwise, begin a new current integer unit with that field and set its
-    base to the field's offset.
-  * Each integer unit whose fields all lie within the 4 bytes starting at its
-    base is classified as an i32 value; any other integer unit is classified
-    as an i64 value.
-
-Thus, two 32-bit integer fields cannot share a unit; for example, a struct
-containing only two such fields is classified as two i32 values. Narrower
-fields can still share a unit with a 32-bit field when they fit.
+    if the field lies entirely within the 4 bytes starting at that unit's
+    base. Otherwise, begin a new current integer unit with that field and
+    set its base to the field's offset.
 
 Intervening padding is not removed when packing fields: gaps between fields
-count when determining whether they fit in the same unit and which value type
-the unit uses. Padding before the first field or after the last field of a
-unit does not by itself increase the unit's size.
+count when determining whether they fit in the same unit. Padding before the
+first field or after the last field of a unit does not by itself increase
+the unit's size.
 
 > Rationale: retaining the fields' relative memory offsets can avoid
 > shifting and masking to compact values that are already in memory. The
@@ -398,26 +402,22 @@ have unspecified contents; in particular, fields narrower than
 the unit are not sign- or zero-extended within it. Constructing a unit does
 not require reading padding or bytes outside the object.
 
-Finally, taking the values of the classification in offset order, if any
-value's offset is less than the preceding value's offset plus the byte width
-of the preceding value's type (4 bytes for i32 and f32 values, 8 bytes for
-i64 and f64 values), the type is classified INDIRECT.
+Finally, check the values in offset order. For this check, each value spans
+from its offset for 4 bytes for i32 or f32, 8 bytes for i64 or f64, and
+16 bytes for v128. If two consecutive spans overlap, the type is classified
+INDIRECT.
 
-> Rationale: this guarantees that each value of a classification can be
-> loaded from and stored to the object at its own offset without touching
-> another value's bytes. Because misaligned fields fail to flatten, this
-> cannot occur in C: packing only removes padding, so it cannot place
-> field-free bytes in front of a run of integer fields. It arises only in
-> C++, where empty bases and members can shift a run of
-> integer fields to a base offset that is not a multiple of 4, so that an
-> i64 unit's 8 bytes reach into the following value (see the C++ ABI
-> examples).
+> Rationale: this prevents the memory regions for different values from
+> overlapping. For example, an integer unit can overlap a subsequent value
+> when C++ empty bases or members shift its offset, or when a union's size
+> is smaller than the i64 used to represent it.
 
 ##### Parameter passing
 
 A parameter is passed indirectly if its classification is INDIRECT, if its
-classification contains more than 2 integer (i32 or i64) values, or if its
-classification contains more than 4 floating-point (f32 or f64) values.
+classification contains more than 2 integer (i32 or i64) values, if its
+classification contains more than 4 f32, f64, and v128 values combined, or
+if its classification contains more than 2 v128 values.
 All other parameters are passed directly as their sequence of values. These
 limits apply to each parameter individually; the number of parameters of a
 function is not limited by this calling convention. Implementations and
@@ -426,19 +426,21 @@ including parameters introduced by indirect results and varargs.
 
 > Rationale: the limits are chosen so that small aggregates that native ABIs
 > pass in registers — for example an RGBA color made of four 8-bit or 16-bit
-> channels, a pointer-and-length pair, or a vector of four floats — are
+> channels, a pointer-and-length pair, or an aggregate of four floats — are
 > passed directly, without allowing a single aggregate parameter to expand
 > into an unbounded number of WebAssembly parameters. The integer limit of 2
 > units is inspired by the x86-64 psABI's limit of two eightbytes in
 > general-purpose registers, but it does not imply that every 16-byte
-> integer aggregate is passed directly. The separate floating-point limit
-> of 4 values accommodates common vector types such as `vec4`.
+> integer aggregate is passed directly. Floating-point and vector values
+> share a limit because they often use the same registers. The limit of 4
+> accommodates aggregates of four floats, while the v128 limit bounds the
+> number of vectors passed directly.
 
 ##### Result passing
 
 A result is returned indirectly if its classification is INDIRECT or if its
 classification contains more than 100 values. All other results are returned
-directly as their sequence of values; returning more than one value requires
+directly as their sequence of values. Returning more than one value requires
 [multivalue].
 
 > Rationale: results are classified with the same algorithm as parameters,
@@ -451,8 +453,9 @@ directly as their sequence of values; returning more than one value requires
 
 Some example C function signatures, and their corresponding wasm32 function
 signatures, are shown below. `__attribute__((wasm_multivalue))` denotes the
-"wasm-multivalue" calling convention. The empty struct
-and union use a C extension.
+"wasm-multivalue" calling convention. The empty struct, union, and vector
+types use C extensions. Vector examples show signatures with and without
+`simd128` where they differ.
 
 ```c
 #include <stdint.h>
@@ -519,8 +522,8 @@ struct Rgba9 { uint8_t r; uint8_t g; uint8_t b; uint8_t a; };
 __attribute__((wasm_multivalue))
 struct Rgba9 f9(struct Rgba9);
 
-// [i64] -> [i64]
-//  array elements are flattened and bit-packed like ordinary fields
+// [i32 i32] -> [i32 i32]
+//  array elements are flattened and packed two per i32
 struct Pixel10 { uint16_t channels[4]; };
 __attribute__((wasm_multivalue))
 struct Pixel10 f10(struct Pixel10);
@@ -531,8 +534,8 @@ struct Vec11 { float x; float y; float z; float w; };
 __attribute__((wasm_multivalue))
 struct Vec11 f11(struct Vec11);
 
-// [f32 i64] -> [f32 i64]
-//  bits 0-15 = id, 16-31 = flags, 32-63 = next
+// [f32 i32 i32] -> [f32 i32 i32]
+//  id and flags share an i32; next occupies a separate i32
 struct Entity12 { float scale; uint16_t id; uint16_t flags; uint32_t next; };
 __attribute__((wasm_multivalue))
 struct Entity12 f12(struct Entity12);
@@ -561,20 +564,22 @@ struct Triple16 { uint32_t values[3]; };
 __attribute__((wasm_multivalue))
 struct Triple16 f16(struct Triple16);
 
-// [i64 i32] -> [i64 i32]
-//  channels share an i64; tag occupies a separate i32
+// [i32] -> [i32 i32 i32]
+//    ^ pointer to parameter (more than 2 integer values)
+//  channels use two i32 values; tag occupies a third
 struct Pixel17 { uint16_t channels[4]; uint32_t tag; };
 __attribute__((wasm_multivalue))
 struct Pixel17 f17(struct Pixel17);
 
-// [i64 i32] -> [i64 i32]
-//  a and b share an i64 with a padding gap between them; c uses an i32
+// [i32] -> [i32 i32 i32]
+//    ^ pointer to parameter (more than 2 integer values)
+//  a, b, and c occupy separate i32 values
 struct Mixed18 { uint16_t a; uint32_t b; uint16_t c; };
 __attribute__((wasm_multivalue))
 struct Mixed18 f18(struct Mixed18);
 
-// [i64] -> [i64]
-//  the wasm32 pointer and length share an integer unit
+// [i32 i32] -> [i32 i32]
+//  the wasm32 pointer and length occupy separate integer units
 struct Buffer19 { void *data; uint16_t length; };
 __attribute__((wasm_multivalue))
 struct Buffer19 f19(struct Buffer19);
@@ -644,10 +649,8 @@ struct Mix36 { uint32_t a[3]; float f; };
 __attribute__((wasm_multivalue))
 struct Mix36 f36(struct Mix36);
 
-// [i64] -> [i64]
-//  _BitInt fields are placed using their memory size: a's 4-byte storage
-//  occupies bits 0-31 (value bits 0-23), b's byte occupies bits 32-39
-//  (value bits 32-38)
+// [i32 i32] -> [i32 i32]
+//  a's 4-byte storage and b's byte occupy separate i32 values
 struct Bits37 { _BitInt(24) a; _BitInt(7) b; };
 __attribute__((wasm_multivalue))
 struct Bits37 f37(struct Bits37);
@@ -658,6 +661,104 @@ struct Bits37 f37(struct Bits37);
 struct Pad38 { int : 4; };
 __attribute__((wasm_multivalue))
 struct Pad38 f38(struct Pad38);
+
+typedef float Float4 __attribute__((vector_size(16)));
+typedef float Float2 __attribute__((vector_size(8)));
+
+// With simd128:    [v128] -> [v128]
+// Without simd128: [f32 f32 f32 f32] -> [f32 f32 f32 f32]
+__attribute__((wasm_multivalue))
+Float4 f39(Float4);
+
+// With simd128:    [i32 v128] -> [i32 v128]
+// Without simd128: [i32 f32 f32 f32 f32] -> [i32 f32 f32 f32 f32]
+struct Vector40 { int tag; Float4 value; };
+__attribute__((wasm_multivalue))
+struct Vector40 f40(struct Vector40);
+
+// With simd128:    [i32] -> [v128 v128 v128]
+// Without simd128: [i32] -> [12 f32 values]
+//  the parameter exceeds the applicable limit in both cases
+struct Vectors41 { Float4 values[3]; };
+__attribute__((wasm_multivalue))
+struct Vectors41 f41(struct Vectors41);
+
+// [i32 i32] -> [] (return pointer, then parameter pointer)
+//  a vector that is not 128 bits wide is indirect
+__attribute__((wasm_multivalue))
+Float2 f42(Float2);
+
+// [i32 i32] -> [] (return pointer, then parameter pointer)
+//  a multi-member union containing a vector fails to flatten
+union Vector43 { Float4 vector; uint64_t words[2]; };
+__attribute__((wasm_multivalue))
+union Vector43 f43(union Vector43);
+
+// With simd128: [i32] -> [i32 i32 f32 f32 f32 f32 v128 v128]
+// Without simd128: [i32] -> [i32 i32, then 12 f32 values]
+//  the parameter exceeds the shared float/vector limit in both cases
+struct VectorMix44 { int a, b; float f[4]; Float4 v[2]; };
+__attribute__((wasm_multivalue))
+struct VectorMix44 f44(struct VectorMix44);
+
+// [i32 i32] -> [] (return pointer, then parameter pointer)
+//  packing leaves the vector field at a misaligned offset
+struct __attribute__((packed)) PackedVector45 { char tag; Float4 value; };
+__attribute__((wasm_multivalue))
+struct PackedVector45 f45(struct PackedVector45);
+
+typedef int8_t Bytes16 __attribute__((vector_size(16)));
+typedef int64_t Long2 __attribute__((vector_size(16)));
+
+// With simd128:    [v128] -> [v128]
+// Without simd128: [i32] -> [i32 i32 i32 i32]
+//  four byte lanes share each i32; the parameter exceeds the integer limit
+__attribute__((wasm_multivalue))
+Bytes16 f46(Bytes16);
+
+// With simd128:    [v128] -> [v128]
+// Without simd128: [i64 i64] -> [i64 i64]
+__attribute__((wasm_multivalue))
+Long2 f47(Long2);
+
+// With simd128:    [f32 f32 f32 v128] -> [f32 f32 f32 v128]
+// Without simd128: [i32] -> [7 f32 values]
+struct VectorMix48 { float f[3]; Float4 v; };
+__attribute__((wasm_multivalue))
+struct VectorMix48 f48(struct VectorMix48);
+
+// With simd128:    [f32 f32 v128 v128] -> [f32 f32 v128 v128]
+// Without simd128: [i32] -> [10 f32 values]
+struct VectorMix49 { float f[2]; Float4 v[2]; };
+__attribute__((wasm_multivalue))
+struct VectorMix49 f49(struct VectorMix49);
+
+// [i32 i32] -> [] (return pointer, then parameter pointer)
+//  the union's i64 unit overlaps tail, so the type is INDIRECT
+union Five50 { uint8_t a[5]; uint8_t b[5]; };
+struct UnionOverlap50 { union Five50 value; uint8_t tail; };
+__attribute__((wasm_multivalue))
+struct UnionOverlap50 f50(struct UnionOverlap50);
+
+// With simd128:    [i32] -> [7 v128 values]
+// Without simd128: [i32] -> [28 i32 values]
+//  the parameter exceeds its limit, but the result is within its limit
+struct ManyBytes51 { Bytes16 values[7]; };
+__attribute__((wasm_multivalue))
+struct ManyBytes51 f51(struct ManyBytes51);
+
+typedef int16_t Shorts8 __attribute__((vector_size(16)));
+// With simd128:    [v128] -> [v128]
+// Without simd128: [i32] -> [i32 i32 i32 i32]
+//  two 16-bit lanes share each i32
+__attribute__((wasm_multivalue))
+Shorts8 f52(Shorts8);
+
+// [i32 i32] -> [] (return pointer, then parameter pointer)
+//  the vector is misaligned even though its individual lanes are aligned
+struct __attribute__((packed)) PackedLanes53 { float head; Float4 value; };
+__attribute__((wasm_multivalue))
+struct PackedLanes53 f53(struct PackedLanes53);
 ```
 
 [multivalue]: https://github.com/WebAssembly/multi-value

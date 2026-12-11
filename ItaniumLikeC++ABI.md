@@ -118,7 +118,7 @@ Multi29 f29(Multi29);
 
 struct PadBase30 { int x; char y; PadBase30() {} };
 struct Reuse30 : PadBase30 { char z; };
-// [i64] -> [i64] (x at byte 0, y at byte 4, z at byte 5)
+// [i32 i32] -> [i32 i32] (x at byte 0, y at byte 4, z at byte 5)
 //  z occupies a byte of the base subobject's tail padding
 __attribute__((wasm_multivalue))
 Reuse30 f30(Reuse30);
@@ -129,8 +129,8 @@ struct OnlyOverlapping31 { [[no_unique_address]] Empty23 e; };
 __attribute__((wasm_multivalue))
 OnlyOverlapping31 f31(OnlyOverlapping31);
 
-struct Shifted32 { Empty23 pad[2]; unsigned short a; unsigned int b; };
-// [i64] -> [i64] (a unit based at offset 2: a in bits 0-15, b in bits 16-47)
+struct Shifted32 { Empty23 pad[2]; unsigned short a; unsigned short b; };
+// [i32] -> [i32] (a unit based at offset 2: a in bits 0-15, b in bits 16-31)
 //  empty members may shift a unit's base to an offset that is not a
 //  multiple of 4
 __attribute__((wasm_multivalue))
@@ -138,8 +138,8 @@ Shifted32 f32(Shifted32);
 
 struct Overlap33 { Empty23 pad[2]; unsigned short a; unsigned int b; unsigned int c; };
 // [i32 i32] -> [] (return pointer, then parameter pointer)
-//  the i64 unit based at offset 2 (holding a and b) would reach into the
-//  unit based at offset 8 (holding c), so the type is classified INDIRECT
+//  the i32 unit based at offset 2 (holding a) would reach into the
+//  unit based at offset 4 (holding b), so the type is classified INDIRECT
 __attribute__((wasm_multivalue))
 Overlap33 f33(Overlap33);
 ```
