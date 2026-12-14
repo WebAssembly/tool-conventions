@@ -415,7 +415,7 @@ INDIRECT.
 ##### Parameter passing
 
 A parameter is passed indirectly if its classification is INDIRECT, if its
-classification contains more than 2 integer (i32 or i64) values, if its
+classification contains more than 4 integer (i32 or i64) values, if its
 classification contains more than 4 f32, f64, and v128 values combined, or
 if its classification contains more than 2 v128 values.
 All other parameters are passed directly as their sequence of values. These
@@ -428,13 +428,11 @@ including parameters introduced by indirect results and varargs.
 > pass in registers — for example an RGBA color made of four 8-bit or 16-bit
 > channels, a pointer-and-length pair, or an aggregate of four floats — are
 > passed directly, without allowing a single aggregate parameter to expand
-> into an unbounded number of WebAssembly parameters. The integer limit of 2
-> units is inspired by the x86-64 psABI's limit of two eightbytes in
-> general-purpose registers, but it does not imply that every 16-byte
-> integer aggregate is passed directly. Floating-point and vector values
-> share a limit because they often use the same registers. The limit of 4
-> accommodates aggregates of four floats, while the v128 limit bounds the
-> number of vectors passed directly.
+> into an unbounded number of WebAssembly parameters. The integer limit of 4
+> accommodates aggregates such as three-dimensional points. Floating-point
+> and vector values share a limit because they often use the same registers.
+> The limit of 4 accommodates aggregates of four floats, while the v128
+> limit bounds the number of vectors passed directly.
 
 ##### Result passing
 
@@ -546,33 +544,37 @@ union Bits13 { uint32_t word; uint8_t bytes[4]; };
 __attribute__((wasm_multivalue))
 union Bits13 f13(union Bits13);
 
-// [i32] -> [i64 i64 i64]
-//    ^ pointer to parameter (more than 2 integer values)
-struct Big14 { uint64_t a; uint64_t b; uint64_t c; };
+// [i32] -> [i64 i64 i64 i64 i64]
+//    ^ pointer to parameter (more than 4 integer values)
+struct Big14 { uint64_t a; uint64_t b; uint64_t c; uint64_t d; uint64_t e; };
 __attribute__((wasm_multivalue))
 struct Big14 f14(struct Big14);
 
-// [i32 i32] -> [i32 i32]
-//  32-bit array elements remain separate values
-struct Pair15 { uint32_t values[2]; };
+// [i32 i32 i32 i32] -> [i32 i32 i32 i32]
+//  the four coordinates fit exactly within the integer parameter limit
+struct Point15 { int32_t x, y; };
+struct Rectangle15 { struct Point15 min, max; };
 __attribute__((wasm_multivalue))
-struct Pair15 f15(struct Pair15);
+struct Rectangle15 f15(struct Rectangle15);
 
-// [i32] -> [i32 i32 i32]
-//    ^ pointer to parameter (more than 2 integer values)
-struct Triple16 { uint32_t values[3]; };
+// [i32 i32 i32] -> [i32 i32 i32]
+//  a three-dimensional point is passed directly
+struct Point16 { int32_t x, y, z; };
 __attribute__((wasm_multivalue))
-struct Triple16 f16(struct Triple16);
+struct Point16 f16(struct Point16);
 
-// [i32] -> [i32 i32 i32]
-//    ^ pointer to parameter (more than 2 integer values)
+// [i32 i32 i32 i32 i32 i32] -> []
+//  the integer limit applies separately to each parameter
+__attribute__((wasm_multivalue))
+void f16pair(struct Point16, struct Point16);
+
+// [i32 i32 i32] -> [i32 i32 i32]
 //  channels use two i32 values; tag occupies a third
 struct Pixel17 { uint16_t channels[4]; uint32_t tag; };
 __attribute__((wasm_multivalue))
 struct Pixel17 f17(struct Pixel17);
 
-// [i32] -> [i32 i32 i32]
-//    ^ pointer to parameter (more than 2 integer values)
+// [i32 i32 i32] -> [i32 i32 i32]
 //  a, b, and c occupy separate i32 values
 struct Mixed18 { uint16_t a; uint32_t b; uint16_t c; };
 __attribute__((wasm_multivalue))
@@ -628,24 +630,21 @@ struct Gap33 { uint16_t a; double d; };
 __attribute__((wasm_multivalue))
 struct Gap33 f33(struct Gap33);
 
-// [i32] -> [i64 i64 i64 i64]
-//    ^ pointer to parameter
-//  each long double part is two 8-byte integer fields; four integer values
-//  exceed the parameter limit but not the result limit
+// [i64 i64 i64 i64] -> [i64 i64 i64 i64]
+//  each long double part is two 8-byte integer fields
 __attribute__((wasm_multivalue))
 long double _Complex f34(long double _Complex);
 
-// [i64 i64 f32 f32 f32 f32] -> [i64 i64 f32 f32 f32 f32]
-//  the integer and floating-point parameter limits are independent
-struct Mix35 { uint64_t a; uint64_t b; float f[4]; };
+// [i64 i64 i64 i64 f32 f32 f32 f32] ->
+// [i64 i64 i64 i64 f32 f32 f32 f32]
+//  four integer values and four floats fit within their independent limits
+struct Mix35 { uint64_t a[4]; float f[4]; };
 __attribute__((wasm_multivalue))
 struct Mix35 f35(struct Mix35);
 
-// [i32] -> [i32 i32 i32 f32]
-//    ^ pointer to parameter
-//  three integer units exceed the integer parameter limit even though only
-//  four values are needed in total
-struct Mix36 { uint32_t a[3]; float f; };
+// [i32] -> [i32 i32 i32 i32 i32 f32]
+//    ^ pointer to parameter (more than 4 integer values)
+struct Mix36 { uint32_t a[5]; float f; };
 __attribute__((wasm_multivalue))
 struct Mix36 f36(struct Mix36);
 
@@ -711,8 +710,8 @@ typedef int8_t Bytes16 __attribute__((vector_size(16)));
 typedef int64_t Long2 __attribute__((vector_size(16)));
 
 // With simd128:    [v128] -> [v128]
-// Without simd128: [i32] -> [i32 i32 i32 i32]
-//  four byte lanes share each i32; the parameter exceeds the integer limit
+// Without simd128: [i32 i32 i32 i32] -> [i32 i32 i32 i32]
+//  four byte lanes share each i32
 __attribute__((wasm_multivalue))
 Bytes16 f46(Bytes16);
 
@@ -749,7 +748,7 @@ struct ManyBytes51 f51(struct ManyBytes51);
 
 typedef int16_t Shorts8 __attribute__((vector_size(16)));
 // With simd128:    [v128] -> [v128]
-// Without simd128: [i32] -> [i32 i32 i32 i32]
+// Without simd128: [i32 i32 i32 i32] -> [i32 i32 i32 i32]
 //  two 16-bit lanes share each i32
 __attribute__((wasm_multivalue))
 Shorts8 f52(Shorts8);

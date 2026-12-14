@@ -51,23 +51,26 @@ A class that is empty in this sense is likewise classified as the empty
 sequence in the "wasm-multivalue" calling convention. This takes
 precedence over the flattening restrictions below: when the complete
 parameter or result type is such an empty class, it is ignored rather than
-classified INDIRECT, even if it contains, for example, an empty
-potentially-overlapping member.
+classified INDIRECT.
 
 For the "wasm-multivalue" calling convention, a non-union C++ class
 is flattened by recursively flattening each direct non-virtual base subobject
-and each non-static data member. The fields retain their offsets within the
-complete object and are ordered by increasing offset. An empty base contributes
-no fields. The base's fields are classified together with the other fields of
-the complete object, not separately. The Basic C ABI's flattening restrictions
-also apply recursively to base subobjects.
+and each non-static data member. An empty base or empty
+`[[no_unique_address]]` class-type member contributes no fields and is not
+subject to the flattening restrictions. Other potentially-overlapping members
+are flattened like ordinary members. The fields retain their offsets within
+the complete object and are ordered by increasing offset. The fields of bases
+and members are classified together, not separately. The Basic C ABI's
+flattening restrictions also apply recursively to base subobjects and
+non-ignored members.
 
 Flattening fails if the type is, or recursively contains, a C++ class with a
-virtual base or a potentially-overlapping non-static data member. The type is
-then classified INDIRECT. These restrictions do not apply to a class merely
-referenced by a pointer or reference, and an empty class passed or returned
-by value is ignored as described above even when these restrictions would
-otherwise apply to it.
+virtual base, or if any flattened fields overlap in memory. The type is then
+classified INDIRECT. Reuse of a base or member's tail padding does not by
+itself cause flattening to fail. The Basic C ABI's separate check for
+overlapping classified values still applies. These restrictions do not apply
+to a class merely referenced by a pointer or reference, and an empty class
+passed or returned by value is ignored as described above.
 
 For example, the following C++ function signatures have the indicated wasm32
 signatures. The `wasm_multivalue` attribute denotes the "wasm-multivalue"
@@ -105,7 +108,7 @@ __attribute__((wasm_multivalue))
 Method25 f25(Method25);
 
 struct Overlapping28 { [[no_unique_address]] Empty23 e; int value; };
-// [i32 i32] -> [] (return pointer, then parameter pointer)
+// [i32] -> [i32] (the empty member contributes no fields)
 __attribute__((wasm_multivalue))
 Overlapping28 f28(Overlapping28);
 
@@ -124,8 +127,7 @@ __attribute__((wasm_multivalue))
 Reuse30 f30(Reuse30);
 
 struct OnlyOverlapping31 { [[no_unique_address]] Empty23 e; };
-// [] -> [] (the class is empty, so the potentially-overlapping-member
-//  restriction does not apply)
+// [] -> [] (the class is empty)
 __attribute__((wasm_multivalue))
 OnlyOverlapping31 f31(OnlyOverlapping31);
 
@@ -142,6 +144,12 @@ struct Overlap33 { Empty23 pad[2]; unsigned short a; unsigned int b; unsigned in
 //  unit based at offset 4 (holding b), so the type is classified INDIRECT
 __attribute__((wasm_multivalue))
 Overlap33 f33(Overlap33);
+
+struct MemberReuse34 { [[no_unique_address]] PadBase30 p; char z; };
+// [i32 i32] -> [i32 i32] (p.x at byte 0, p.y at byte 4, z at byte 5)
+//  z reuses the non-empty member's tail padding
+__attribute__((wasm_multivalue))
+MemberReuse34 f34(MemberReuse34);
 ```
 
 The following are ideas for additional deviations that are being considered:
