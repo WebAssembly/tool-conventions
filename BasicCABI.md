@@ -437,7 +437,7 @@ including parameters introduced by indirect results and varargs.
 ##### Result passing
 
 A result is returned indirectly if its classification is INDIRECT or if its
-classification contains more than 100 values. All other results are returned
+classification contains more than 500 values. All other results are returned
 directly as their sequence of values. Returning more than one value requires
 [multivalue].
 
@@ -600,17 +600,17 @@ float _Complex f21(float _Complex);
 //  the "C" convention passes the complex argument and result indirectly
 float _Complex f22(float _Complex);
 
-struct Hundred26 { float values[100]; };
-// [i32] -> [100 f32 values]
+struct FiveHundred26 { float values[500]; };
+// [i32] -> [500 f32 values]
 //  the argument exceeds the parameter limit, but the result is within its limit
 __attribute__((wasm_multivalue))
-struct Hundred26 f26(struct Hundred26);
+struct FiveHundred26 f26(struct FiveHundred26);
 
-struct HundredOne27 { float values[101]; };
+struct FiveHundredOne27 { float values[501]; };
 // [i32 i32] -> [] (return pointer, then parameter pointer)
 //  both the argument and result exceed their respective limits
 __attribute__((wasm_multivalue))
-struct HundredOne27 f27(struct HundredOne27);
+struct FiveHundredOne27 f27(struct FiveHundredOne27);
 
 // [i32] -> [i32]
 //  the unit's fields span only 3 bytes; bits 24-31 of the value are unspecified
