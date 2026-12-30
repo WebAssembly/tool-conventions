@@ -687,10 +687,6 @@ above regardless of their flags. The merged section has a flag, known to the
 linker or not, only if every merged input section has it, so that data from
 inputs that do not use a flag is never dropped by a later link.
 
-Linkers that do not know the `WASM_CUSTOM_SECTION_INFO` subsection keep
-excluded sections in their output, and drop the flag from relocatable output.
-This is safe, since it only means that the sections are not removed.
-
 ## COMDATs
 
 A COMDAT group may contain one or more functions, data segments, and/or custom sections.
